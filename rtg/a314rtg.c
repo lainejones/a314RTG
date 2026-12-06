@@ -171,6 +171,10 @@ static ULONG ExtFuncLib(void)
  * (still inside a MemHeader) when building the board context. */
 #define CARD_MEM_SIZE  (2 * 1024 * 1024)
 
+/* Pixel formats the diff mirrors to the Pi: 8-bit palette, and 16-bit 565 in
+ * either byte order (the big-endian one is swapped on the wire). */
+#define A314_RGBFORMATS  (RGBFF_NONE | RGBFF_CLUT | RGBFF_R5G6B5PC | RGBFF_R5G6B5)
+
 static UBYTE *framebuffer  = NULL;  /* card memory (CARD_MEM_SIZE)           */
 static UBYTE *shadow       = NULL;  /* last state pushed (FB_SIZE)           */
 static UBYTE *visible_base = NULL;  /* base of the visible screen (SetPanning)*/
@@ -181,6 +185,8 @@ static volatile UWORD mode_w   = 0;     /* visible width  in pixels         */
 static volatile UWORD mode_h   = 0;     /* visible height in pixels         */
 static volatile UWORD mode_bpr = 0;     /* bytes per row (bitmap stride)     */
 static volatile UWORD pan_width = 0;    /* SetPanning bitmap width (pixels)  */
+static volatile WORD  pan_x = 0;        /* SetPanning offsets of the shown   */
+static volatile WORD  pan_y = 0;        /* part inside the bitmap (pixels)   */
 static volatile UBYTE mode_bpp  = 16;
 static volatile UBYTE mode_rgbf = 0;     /* raw RGBFTYPE from SetPanning      */
 static volatile UWORD ri_bpr    = 0;     /* P96's own RenderInfo BytesPerRow  */
@@ -730,18 +736,19 @@ static int diff_row16(UWORD y, UWORD w, UWORD bpr, UBYTE *vbase, LONG *budget)
             PW(pkt, 3, y);
             PW(pkt, 5, seg);
             if (mode_swap) {                  /* BE mode: swap on the wire */
-                pkt[7] = frow[c0*2 + 1];
-                pkt[8] = frow[c0*2];
+                pkt[7] = (UBYTE)first;
+                pkt[8] = (UBYTE)(first >> 8);
             } else {
-                pkt[7] = frow[c0*2];
-                pkt[8] = frow[c0*2 + 1];
+                pkt[7] = (UBYTE)(first >> 8);
+                pkt[8] = (UBYTE)first;
             }
+            /* The shadow must hold what the Pi was SENT, not what the frame
+             * holds after the (slow, blocking) write: a pixel that changes
+             * meanwhile would otherwise match the shadow and never be resent
+             * - trails behind moving objects (found 2026-12-06). */
+            for (i = c0; i < c1; i++) *(UWORD *)(srow + i*2) = first;
             if (a314_write(pkt, 9)) return 1;
             *budget -= 9;
-            for (i = c0; i < c1; i++) {       /* shadow = frame bytes */
-                srow[i*2]     = frow[c0*2];
-                srow[i*2 + 1] = frow[c0*2 + 1];
-            }
         } else {
             i = c0;
             while (i < c1) {
@@ -752,17 +759,21 @@ static int diff_row16(UWORD y, UWORD w, UWORD bpr, UBYTE *vbase, LONG *budget)
                 PW(pkt, 1, i);
                 PW(pkt, 3, y);
                 pkt[5] = (UBYTE)n;
-                if (mode_swap) {              /* BE mode: swap on the wire */
-                    for (b = 0; b < n*2; b += 2) {
-                        pkt[6 + b]     = frow[i*2 + b + 1];
-                        pkt[6 + b + 1] = frow[i*2 + b];
+                /* read each pixel ONCE: the same value goes on the wire and
+                 * into the shadow (see the FILL case above) */
+                for (b = 0; b < n*2; b += 2) {
+                    UWORD px = *(volatile UWORD *)(frow + i*2 + b);
+                    *(UWORD *)(srow + i*2 + b) = px;
+                    if (mode_swap) {          /* BE mode: swap on the wire */
+                        pkt[6 + b]     = (UBYTE)px;
+                        pkt[6 + b + 1] = (UBYTE)(px >> 8);
+                    } else {
+                        pkt[6 + b]     = (UBYTE)(px >> 8);
+                        pkt[6 + b + 1] = (UBYTE)px;
                     }
-                } else {
-                    for (b = 0; b < n*2; b++) pkt[6 + b] = frow[i*2 + b];
                 }
                 if (a314_write(pkt, (WORD)(6 + n*2))) return 1;
                 *budget -= 6 + n*2;
-                for (b = 0; b < n*2; b++) srow[i*2 + b] = frow[i*2 + b];
                 i += n;
             }
         }
@@ -815,10 +826,10 @@ static int diff_row8(UWORD y, UWORD w, UWORD bpr, UBYTE *vbase, LONG *budget)
                 PW(pkt, 1, i);
                 PW(pkt, 3, y);
                 pkt[5] = (UBYTE)n;
-                for (b = 0; b < n; b++) pkt[6 + b] = frow[i + b];
+                for (b = 0; b < n; b++)       /* one read: wire = shadow */
+                    srow[i + b] = pkt[6 + b] = frow[i + b];
                 if (a314_write(pkt, (WORD)(6 + n))) return 1;
                 *budget -= 6 + n;
-                for (b = 0; b < n; b++) srow[i + b] = frow[i + b];
                 i += n;
             }
         }
@@ -846,6 +857,10 @@ static int diff_pass(void)
     UWORD  count;
 
     if (!w || !h || !bpr || !vbase) return 0;
+    /* A screen larger than the display is panned inside its bitmap: the
+     * shown part starts pan_y rows down and pan_x pixels in. */
+    vbase += mul16((UWORD)pan_y, bpr) +
+             mul16((UWORD)pan_x, bpp_bytes(mode_bpp));
     if (w > FB_WIDTH_MAX || h > FB_HEIGHT_MAX) return 0;
     if (mode_bpp != 16 && mode_bpp != 8) return 0;  /* other depths not mirrored */
     /* The shadow is packed at visible width (w*bytes/px per row) so a WIDE
@@ -1057,12 +1072,25 @@ static void SetPanning(
     struct BoardInfo *bi __asm("a0"),
     UBYTE *mem           __asm("a1"),
     UWORD width          __asm("d0"),
-    UWORD xoffset        __asm("d3"),
-    WORD  yoffset        __asm("d1"),
-    WORD  unused         __asm("d2"),
+    UWORD height         __asm("d3"),
+    WORD  xoffset        __asm("d1"),
+    WORD  yoffset        __asm("d2"),
     RGBFTYPE rgbf        __asm("d7"))
 {
-    (void)bi; (void)xoffset; (void)yoffset; (void)unused;
+    /* Register meaning checked against a host that calls this hook
+     * (PrismRTG's P96 adapter): d0/d3 = the bitmap's width/height, d1/d2 =
+     * where the shown part starts inside it. The old labels had d3 as the
+     * x offset and d1 as the y offset and ignored both. */
+    UBYTE *oldbase = visible_base;
+    UWORD  oldbpr  = mode_bpr;
+    UBYTE  oldfmt  = mode_rgbf;
+    (void)bi; (void)height;
+    pan_x = xoffset > 0 ? xoffset : 0;
+    pan_y = yoffset > 0 ? yoffset : 0;
+    /* No MMU context capture here: SetPanning runs on whichever task opens
+     * the screen, not necessarily one that draws. Capturing it first (tried
+     * 2026-12-06) blocked the FillRect wrapper's capture and the diff missed
+     * writes - trails on the Pi. */
     /* Big-endian 16-bit formats need their pixel bytes swapped on the wire
      * (fb0 on the Pi is little-endian RGB565). The PC formats stream as-is. */
     mode_swap = (rgbf == RGBFB_R5G6B5 || rgbf == RGBFB_R5G5B5) ? TRUE : FALSE;
@@ -1086,7 +1114,12 @@ static void SetPanning(
         pan_width = width;
         mode_bpr  = (UWORD)mul16(width, pxbytes);
     }
-    if (mem) { visible_base = mem; mode_changed = TRUE; }
+    if (mem) visible_base = mem;
+    /* Only a new bitmap, stride or format is a mode change (SETMODE clears
+     * the Pi's screen and resends everything). A pan alone moves the offsets:
+     * the diff then sends just the pixels that differ. */
+    if (visible_base != oldbase || mode_bpr != oldbpr || mode_rgbf != oldfmt)
+        mode_changed = TRUE;
 }
 
 static UWORD CalculateBytesPerRow(
@@ -1131,10 +1164,12 @@ static LONG ResolvePixelClock(
     ULONG clock          __asm("d0"),
     RGBFTYPE rgbf        __asm("d7"))
 {
-    (void)bi; (void)clock; (void)rgbf;
-    /* Dumb framebuffer, no real CRTC: report a fixed nominal clock (the 18:40
-     * known-good value). The Pi scans out at its own rate regardless. */
-    mi->PixelClock       = 25000000;
+    (void)bi; (void)rgbf;
+    /* No real CRTC: every clock is "available", so give back the one asked
+     * for (the Pi scans out at its own rate regardless). Answering a fixed
+     * 25 MHz made hosts that compare the answer with the request drop every
+     * mode but 640x400 and 640x480. */
+    mi->PixelClock       = clock ? clock : 25000000;
     mi->pll1.Clock       = 0;
     mi->pll2.ClockDivide = 1;
     return 0;
@@ -1225,8 +1260,7 @@ static ULONG GetCompatibleFormats(
      * "16bit" board modes: it silently fell back to a native 8-bit screen
      * and SetGC never ran - found 2026-07-24 with rtgshow's actual-ModeID/
      * depth report. The diff handles byte order itself (mode_swap). */
-    return RGBFF_HICOLOR | RGBFF_TRUECOLOR | RGBFF_TRUEALPHA |
-           RGBFF_CLUT | RGBFF_NONE;
+    return A314_RGBFORMATS;
 }
 
 static APTR CalculateMemory(
@@ -1437,8 +1471,12 @@ BOOL InitCard(
          * (PiStorm's pigfx sets these for exactly this reason.) */
         int i;
         for (i = 0; i < MAXMODES; i++) {
-            bi->MaxHorValue[i]      = FB_WIDTH_MAX;
-            bi->MaxVerValue[i]      = FB_HEIGHT_MAX;
+            /* MaxHor/VerValue limit the mode's TOTALS (blanking included),
+             * not its visible size: 800x600 has totals 1056x628, so limits
+             * of 800/600 made hosts refuse it. There is no real CRTC here,
+             * so any total is fine. */
+            bi->MaxHorValue[i]      = 4095;
+            bi->MaxVerValue[i]      = 4095;
             bi->MaxHorResolution[i] = FB_WIDTH_MAX;
             bi->MaxVerResolution[i] = FB_HEIGHT_MAX;
             bi->PixelClockCount[i]  = 1;
@@ -1465,11 +1503,10 @@ BOOL InitCard(
     bi->MemoryClock            = 100000000;   /* nominal; we have no real CRTC */
 
     bi->BitsPerCannon          = 8;
-    /* Advertise the full set (like PiStorm) so rtg.library can build the base
-     * mode list. Our diff only handles 16-bit R5G6B5PC, so it skips any non-
-     * 16-bit mode the user might pick. */
-    bi->RGBFormats             = RGBFF_HICOLOR | RGBFF_TRUECOLOR |
-                                 RGBFF_TRUEALPHA | RGBFF_CLUT | RGBFF_NONE;
+    /* Advertise only what the diff can show on the Pi (A314_RGBFORMATS). The
+     * full set used to be listed here, so hosts offered 15, 24 and 32-bit
+     * modes that opened to a black screen. */
+    bi->RGBFormats             = A314_RGBFORMATS;
     bi->Flags                 |= BIF_GRANTDIRECTACCESS;
 
     /* No AllocCardMem/FreeCardMem override: let rtg.library manage the card
