@@ -89,6 +89,8 @@ rtg/
   card_start.S, monitor_start.S   superseded (kept for reference; NOT built)
 pi/
   rtg.py         Pi-side service: registers "rtg" with a314d, renders to /dev/fb0
+prism/           A314RTG.driver for PrismRTG instead of Picasso96 (GPL-3.0,
+                 see prism/README.md); with shared-memory support for A314-TD/FE
 tools/           host-side helpers (mode tables, p96 prefs parsing, etc.)
 ```
 

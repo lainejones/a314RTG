@@ -51,3 +51,5 @@ dist/
 *.zip
 *.lha
 relnotes*.md
+
+prism/out/

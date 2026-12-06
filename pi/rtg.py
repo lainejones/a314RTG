@@ -40,6 +40,8 @@ A314D_PORT = 7110
 # a314d message types
 MSG_REGISTER_REQ     = 1
 MSG_REGISTER_RES     = 2
+MSG_READ_MEM_REQ     = 5
+MSG_READ_MEM_RES     = 6
 MSG_CONNECT          = 9
 MSG_CONNECT_RESPONSE = 10
 MSG_DATA             = 11
@@ -55,6 +57,12 @@ CMD_SETPALETTE = 6    # 8-bit:  start1 count1 + count*2 RGB565-LE
 CMD_PIXELS8    = 7    # 8-bit:  x2 y2 n1 + n CLUT-index bytes
 CMD_FILL8      = 8    # 8-bit:  x2 y2 n2 + 1 CLUT-index byte
 CMD_DEBUG      = 9    # panwidth2 bpr2 rgbf1 bpp1 flags1 - journal only
+# A314-TD/FE only (PrismRTG's A314RTG.driver): the frame is in memory the Pi
+# reads itself through a314d; the Amiga only says which rows changed.
+CMD_SHMMODE    = 10   # addr4 pitch2: the frame's A314 address and row length
+CMD_SHMROWS    = 11   # y2 n2: read rows y..y+n-1 from it
+
+SHM_READ_MAX   = 32768   # bytes per a314d memory read
 
 
 def read_fb_size():
@@ -76,6 +84,12 @@ class RTGService:
         self.pal = bytearray(256 * 2)  # CLUT for 8-bit modes (RGB565-LE per entry)
         self.dbgn = 0                  # diagnostic: log first few draw packets / mode
         self.maxx = 0                  # diagnostic: max x+n seen this mode
+        self.w = self.h = 0
+        self.bpp = 16
+        self.mode_gen = 0              # bumped by SETMODE: drops stale reads
+        self.shm_addr = None           # A314 address of the shared frame
+        self.shm_pitch = 0
+        self.pending = []              # memory reads in flight: (gen, y, rows)
         self._open_fb()
 
     def _open_fb(self):
@@ -104,7 +118,9 @@ class RTGService:
             self._on_msg(sid, mtype, payload)
 
     def _on_msg(self, sid, mtype, payload):
-        if mtype == MSG_CONNECT:
+        if mtype == MSG_READ_MEM_RES:
+            self._mem_res(payload)
+        elif mtype == MSG_CONNECT:
             if payload == SERVICE_NAME and self.stream is None:
                 self.stream = sid
                 self.cmd = bytearray()
@@ -185,6 +201,19 @@ class RTGService:
                 ci = b[7]
                 del b[:8]
                 self._fill8(x, y, n, ci)
+            elif c == CMD_SHMMODE:
+                if len(b) < 7:
+                    break
+                addr, pitch = struct.unpack_from('>IH', b, 1)
+                del b[:7]
+                self.shm_addr, self.shm_pitch = addr, pitch
+                log.info('SHMMODE frame at A314 0x%06x, %d bytes a row', addr, pitch)
+            elif c == CMD_SHMROWS:
+                if len(b) < 5:
+                    break
+                y, n = struct.unpack_from('>HH', b, 1)
+                del b[:5]
+                self._shmrows(y, n)
             elif c == CMD_DEBUG:
                 if len(b) < 36:
                     break
@@ -218,6 +247,9 @@ class RTGService:
                  w, h, bpp, self.fw, self.fh, self.ox, self.oy,
                  w * (1 if bpp <= 8 else 2))
         self.dbgn = 0; self.maxx = 0                   # reset per-mode diagnostics
+        self.w, self.h, self.bpp = w, h, bpp
+        self.mode_gen += 1
+        self.shm_addr = None                           # SHMMODE follows if shared
         if self.mm:                                    # clear surround to black
             self.mm[0:self.fw * self.fh * 2] = b'\x00' * (self.fw * self.fh * 2)
 
@@ -293,6 +325,46 @@ class RTGService:
             out[k * 2 + 1] = pal[ci + 1]
         off = y * self.stride + x * 2
         self.mm[off:off + n * 2] = out
+
+    # ---- A314-TD/FE: rows read from shared memory --------------------------
+
+    def _shmrows(self, y, n):
+        if self.shm_addr is None or not self.shm_pitch:
+            return
+        per = max(1, SHM_READ_MAX // self.shm_pitch)
+        while n > 0:
+            k = min(n, per)
+            addr = self.shm_addr + y * self.shm_pitch
+            self.sock.sendall(struct.pack('=IIBII', 8, 0, MSG_READ_MEM_REQ,
+                                          addr, k * self.shm_pitch))
+            self.pending.append((self.mode_gen, y, k))
+            y += k
+            n -= k
+
+    def _mem_res(self, data):
+        if not self.pending:
+            log.warning('memory read answer with none asked for')
+            return
+        gen, y, k = self.pending.pop(0)
+        if gen != self.mode_gen or not self.mm:
+            return                                     # an older mode's rows
+        pitch = self.shm_pitch
+        rowbytes = self.w * (1 if self.bpp <= 8 else 2)
+        for r in range(k):
+            yy = y + r + self.oy
+            if yy >= self.fh:
+                break
+            row = data[r * pitch:r * pitch + rowbytes]
+            if self.bpp <= 8:
+                pal = self.pal
+                out = bytearray(len(row) * 2)
+                for i, ci in enumerate(row):
+                    out[i * 2] = pal[ci * 2]
+                    out[i * 2 + 1] = pal[ci * 2 + 1]
+                row = out
+            n = min(len(row) // 2, self.fw - self.ox)
+            off = yy * self.stride + self.ox * 2
+            self.mm[off:off + n * 2] = row[:n * 2]
 
     # ---- main loop --------------------------------------------------------
 
