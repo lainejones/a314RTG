@@ -38,9 +38,11 @@ fi
 if [ -f "$SCRIPT_DIR/../a314rtg.card" ]; then
     AMIGA_DIR="$SCRIPT_DIR/.."
     MONITOR="$AMIGA_DIR/a314rtg"
+    DRIVER="$AMIGA_DIR/A314RTG.driver"
 else
     AMIGA_DIR="$SCRIPT_DIR/../rtg"
     MONITOR="$AMIGA_DIR/p96monitor"
+    DRIVER="$SCRIPT_DIR/../prism/out/A314RTG.driver"   # sh prism/build.sh
 fi
 
 # ---- sanity -------------------------------------------------------------
@@ -93,6 +95,13 @@ elif [ -d "$SHARE" ]; then
     if [ -f "$AMIGA_DIR/Install_A314RTG.info" ]; then
         install -m 644 "$AMIGA_DIR/Install_A314RTG.info" "$SHARE/rtg/Install_A314RTG.info"
         STAGED="$STAGED Install_A314RTG.info"
+    fi
+    # the PrismRTG driver (Install_A314RTG uses it when PrismRTG is installed)
+    if [ -f "$DRIVER" ]; then
+        install -m 755 "$DRIVER" "$SHARE/rtg/A314RTG.driver"
+        STAGED="$STAGED A314RTG.driver"
+    else
+        echo "NOTE: $DRIVER not found - PrismRTG driver not staged"
     fi
     # a314fs cannot open root-owned files (verified on hardware 2026-07-24):
     # they LIST fine but every Open fails with "object not found". Hand the

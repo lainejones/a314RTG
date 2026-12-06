@@ -1,11 +1,16 @@
-# A314RTG — a Picasso96 RTG card backed by a Raspberry Pi over A314
+# A314RTG — the A314's Raspberry Pi as an RTG display
 
 A314RTG turns the Raspberry Pi attached to your Amiga's [A314](https://github.com/niklasekstrom/a314)
-board into a virtual [Picasso96](http://www.picasso96.net/) RTG graphics card. The
-Amiga renders a screen *locally* into a carved-out framebuffer; a background
-process diffs that framebuffer and streams **only the changed pixels** to the Pi
-over the A314 clockport link, and the Pi paints them to its HDMI output via
-`/dev/fb0`.
+board into an RTG graphics card. It comes in two forms:
+
+- **`A314RTG.driver` for [PrismRTG](https://github.com/lainejones/PrismRTG)** —
+  the recommended one (source in [`prism/`](prism/README.md)). It is also the
+  faster one, and it is ready for the A314-TD's shared memory.
+- **`a314rtg.card` for [Picasso96](http://www.picasso96.net/)**.
+
+Either way the Amiga renders a screen *locally*, only the **changed pixels**
+are streamed to the Pi over the A314 link, and the Pi paints them to its HDMI
+output via `/dev/fb0`.
 
 > ⚠️ **Proof of concept — and it is SLOW.** This was built to prove the idea
 > works, not to be a practical day-to-day RTG card. It **will always be slow**:
@@ -43,11 +48,11 @@ A static screen costs ~no traffic; a full repaint trickles over a few seconds.
 
 Amiga:
 
-- **68020 or better.** The card driver is built with `-m68020` and will not run
+- **68020 or better.** Both drivers are built for the 68020 and will not run
   on a plain 68000 (an A500 with the A314 needs an accelerator).
-- **Picasso96** installed (`LIBS:Picasso96/` must exist; the installer checks).
-  Picasso96 itself needs AmigaOS 3.0 or newer. Developed and tested on
-  AmigaOS 3.2.3.
+- **PrismRTG** 1.5 beta 4 or newer installed (recommended; its installer puts
+  Picasso96 aside), **or Picasso96** (`LIBS:Picasso96/` must exist). The
+  installer finds which one you have. Developed and tested on AmigaOS 3.2.3.
 - The **A314 Amiga software** (`DEVS:a314.device`) and `PiDisk:` (a314fs) if
   you install from the Pi share.
 - Optional: Thomas Richter's MMULib (`mmu.library` V43+) on a 68030/040/060 for
@@ -64,13 +69,15 @@ Pi:
 
 ## Versions
 
-A314RTG is alpha software. The latest release is **0.3 alpha** (GitHub tag
-`v0.3-alpha`, archive `A314RTG-0.3-alpha.lha`).
+A314RTG is alpha software. The latest release is **0.4 alpha** (GitHub tag
+`v0.4-alpha`, archive `A314RTG-0.4-alpha.lha`). From 0.4 alpha on, the
+drivers carry the package's number.
 
 | Component | Version | How to check |
 |-----------|---------|--------------|
-| Release package (archive name, GitHub tag) | **0.3 alpha** | the archive name |
-| `a314rtg.card` (Amiga card driver) | the package's number from 0.4 alpha on | `Version a314rtg.card` in a Shell once the card is loaded (after the reboot) |
+| Release package (archive name, GitHub tag) | **0.4 alpha** | the archive name |
+| `A314RTG.driver` (PrismRTG) | **0.4 alpha** | `Version LIBS:Prism/A314RTG.driver` |
+| `a314rtg.card` (Picasso96) | **0.4 alpha** | `Version LIBS:Picasso96/a314rtg.card` |
 | `pi/install.sh`, `pi/rtg.py` | no own number; ship with the package | |
 
 0.2 alpha and 0.3 alpha were first published as 1.0 and 1.0.1 and renumbered
@@ -129,8 +136,9 @@ sudo ./install.sh            # or: sudo ./install.sh /path/to/a314shared
 
 This installs `rtg.py` to `/opt/a314/`, registers the `rtg` service in
 `a314d.conf` (so `a314d` starts `rtg.py` on demand - no manual start needed),
-restarts `a314d`, and stages the Amiga-side files (`a314rtg.card`, the monitor
-loader, its icon and `Install_A314RTG`) into `<shared-dir>/rtg/` so the Amiga
+restarts `a314d`, and stages the Amiga-side files (`A314RTG.driver`,
+`a314rtg.card`, the monitor loader, its icon and `Install_A314RTG`) into
+`<shared-dir>/rtg/` so the Amiga
 can copy them straight off `PiDisk:`. The shared dir defaults to
 `/home/<your user>/a314shared`; pass `-` to skip staging.
 
@@ -151,7 +159,13 @@ cd PiDisk:rtg
 Execute Install_A314RTG
 ```
 
-The script checks Picasso96 is present, installs
+**With PrismRTG** (install PrismRTG first): the script copies
+`A314RTG.driver` to `LIBS:Prism/` and sets `BOARD=A314RTG` in
+`ENVARC:Prism.prefs`. Reboot, then pick a `PRISM:` mode in ScreenMode (or
+let a program open one); it appears on the Pi. By hand: copy the driver to
+`LIBS:Prism/` and put `BOARD=A314RTG` in `ENVARC:Prism.prefs`.
+
+**With Picasso96:** the script installs
 `LIBS:Picasso96/a314rtg.card` + `DEVS:Monitors/a314rtg` (+`.info` — its
 `BOARDTYPE=a314rtg` tooltype is what makes P96 register the board), makes the
 monitor loader executable, then prints the one-time mode setup:
@@ -160,7 +174,8 @@ monitor loader executable, then prints the one-time mode setup:
 2. `SYS:Prefs/P96Prefs` → the `a314rtg` item → **Add default modes** → Save →
    let it reboot. This creates board-attached `A314RTG:` screenmodes — modes
    named `no board:` mean this step is missing and screens will not reach
-   the board.
+   the board. 640x480 is not among Picasso96's defaults: add it with
+   **Add custom mode** (640 × 480).
 3. `SYS:Prefs/ScreenMode` → pick an `A314RTG:` mode (e.g.
    `A314RTG:640x400 16bit PC`) → **Use** to try, **Save** to keep.
 

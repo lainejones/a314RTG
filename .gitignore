@@ -53,3 +53,4 @@ dist/
 relnotes*.md
 
 prism/out/
+rtg/rtgnoise

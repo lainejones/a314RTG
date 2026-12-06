@@ -1,57 +1,94 @@
 ; A314RTG Amiga-side installer.
 ;
-; Run from the drawer that holds a314rtg.card, a314rtg and a314rtg.info
-; (e.g. PiDisk:rtg after the Pi-side install.sh staged them):
+; Run from the drawer that holds the A314RTG files (the unpacked release,
+; or PiDisk:rtg after the Pi-side install.sh staged them):
 ;
 ;     cd PiDisk:rtg
 ;     Execute Install_A314RTG
 ;
-; Copies the Picasso96 card driver, the monitor loader and its icon into
-; place. The first-boot Picasso96 configuration (mode creation) is a one-time
-; manual step in P96Prefs - instructions are printed at the end.
+; With PrismRTG (the recommended RTG system): copies A314RTG.driver to
+; LIBS:Prism and sets BOARD=A314RTG in its settings.
+; With Picasso96 instead: copies the card driver, the monitor loader and its
+; icon; the Picasso96 mode setup is a one-time step in P96Prefs.
+;
+; No Quit in here: a Quit inside an If leaves the calling Shell skipping
+; commands until it meets an EndIf. (In Echo texts a * escapes: ** is one.)
 
 failat 21
-
-; ---- prerequisites ------------------------------------------------------
-if not exists LIBS:Picasso96
-  echo "*** Picasso96 is not installed (no LIBS:Picasso96 drawer)."
-  echo "*** Install Picasso96/P96 first, then re-run this script."
-  quit 10
-endif
 
 if not exists DEVS:a314.device
   echo "WARNING: DEVS:a314.device not found - the RTG screen will not"
   echo "         reach the Pi until the a314 software is installed."
-  echo "         (Continuing anyway; the card itself is harmless.)"
+  echo "         (Continuing anyway.)"
 endif
 
-if not exists a314rtg.card
-  echo "*** a314rtg.card not found in the current directory."
-  echo "*** cd into the drawer holding the A314RTG files first."
-  quit 10
+if exists C:PrismD
+  ; ---- PrismRTG ----------------------------------------------------------
+  if exists A314RTG.driver
+    if not exists LIBS:Prism
+      makedir LIBS:Prism
+    endif
+    copy A314RTG.driver LIBS:Prism/A314RTG.driver CLONE
+    protect LIBS:Prism/A314RTG.driver +e
+    echo "installed LIBS:Prism/A314RTG.driver"
+    ; the last BOARD= line counts; PrismPrefs keeps it when it saves
+    if exists ENVARC:Prism.prefs
+      search >NIL: ENVARC:Prism.prefs "BOARD=A314RTG" QUIET
+      if warn
+        echo >>ENVARC:Prism.prefs "BOARD=A314RTG"
+        echo "set BOARD=A314RTG in ENVARC:Prism.prefs"
+      else
+        echo "ENVARC:Prism.prefs already has BOARD=A314RTG"
+      endif
+    else
+      echo >ENVARC:Prism.prefs "BOARD=A314RTG"
+      echo "wrote ENVARC:Prism.prefs (BOARD=A314RTG)"
+    endif
+    copy ENVARC:Prism.prefs ENV:Prism.prefs QUIET
+    echo ""
+    echo "A314RTG installed for PrismRTG. Reboot; then pick a PRISM: mode"
+    echo "in SYS:Prefs/ScreenMode (or open one from a program) - it appears"
+    echo "on the Pi's HDMI output."
+    echo ""
+    echo "Make sure the Pi side is installed too (pi/install.sh), so the"
+    echo "'rtg' service is registered with a314d."
+  else
+    echo "Error: PrismRTG is installed but A314RTG.driver is not in this"
+    echo "       drawer - cd into the drawer holding the A314RTG files first."
+  endif
+else
+  if exists LIBS:Picasso96
+    ; ---- Picasso96 --------------------------------------------------------
+    if exists a314rtg.card
+      copy a314rtg.card LIBS:Picasso96/a314rtg.card CLONE
+      echo "installed LIBS:Picasso96/a314rtg.card"
+      copy a314rtg DEVS:Monitors/a314rtg CLONE
+      copy a314rtg.info DEVS:Monitors/a314rtg.info CLONE
+      ; the loader is run at boot: make sure it is executable (a .zip or
+      ; some network shares drop the AmigaDOS protection bits)
+      protect DEVS:Monitors/a314rtg +e
+      echo "installed DEVS:Monitors/a314rtg (+.info)"
+      echo ""
+      echo "A314RTG installed for Picasso96. One-time setup still needed:"
+      echo ""
+      echo "  1. Reboot (the monitor loads the card at boot)."
+      echo "  2. Open SYS:Prefs/P96Prefs, click the >a314rtg item,"
+      echo "     press 'Add default modes', then Save and let it reboot."
+      echo "     (640x480 is not among the defaults: add it with"
+      echo "     'Add custom mode' 640 x 480.)"
+      echo "  3. Open SYS:Prefs/ScreenMode and pick an 'A314RTG:' mode"
+      echo "     (e.g. A314RTG:640x400 16bit PC) - Use to try it, Save to keep it."
+      echo ""
+      echo "Make sure the Pi side is installed too (pi/install.sh) so the"
+      echo "'rtg' service is registered with a314d - the screen appears on"
+      echo "the Pi's HDMI output."
+    else
+      echo "Error: a314rtg.card is not in this drawer - cd into the drawer"
+      echo "       holding the A314RTG files first."
+    endif
+  else
+    echo "Error: neither PrismRTG nor Picasso96 is installed. Install"
+    echo "       PrismRTG (recommended) or Picasso96 first, then run this"
+    echo "       script again."
+  endif
 endif
-
-; ---- install ------------------------------------------------------------
-copy a314rtg.card LIBS:Picasso96/a314rtg.card CLONE
-echo "installed LIBS:Picasso96/a314rtg.card"
-
-copy a314rtg DEVS:Monitors/a314rtg CLONE
-copy a314rtg.info DEVS:Monitors/a314rtg.info CLONE
-; the loader is run at boot: make sure it is executable (a .zip or some
-; network shares drop the AmigaDOS protection bits)
-protect DEVS:Monitors/a314rtg +e
-echo "installed DEVS:Monitors/a314rtg (+.info)"
-
-; ---- what's next --------------------------------------------------------
-echo ""
-echo "A314RTG installed. One-time Picasso96 setup still needed:"
-echo ""
-echo "  1. Reboot (the monitor loads the card at boot)."
-echo "  2. Open SYS:Prefs/P96Prefs, click the >a314rtg item,"
-echo "     press 'Add default modes', then Save and let it reboot."
-echo "  3. Open SYS:Prefs/ScreenMode and pick an 'A314RTG:' mode"
-echo "     (e.g. A314RTG:640x400 16bit PC) - Use to try it, Save to keep it."
-echo ""
-echo "Make sure the Pi side is installed too (pi/install.sh) so the"
-echo "'rtg' service is registered with a314d - the screen appears on"
-echo "the Pi's HDMI output."
