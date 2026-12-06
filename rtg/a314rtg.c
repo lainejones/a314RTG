@@ -44,8 +44,10 @@
  *  path made exec jump into the funcTable terminator (#8000000B Guru).
  * ====================================================================== */
 
-#define VERSION   1
-#define REVISION  1
+/* numbered with the release package from 0.4 alpha on (0.2/0.3 alpha,
+ * first published as 1.0/1.0.1, carried card 1.1) */
+#define VERSION   0
+#define REVISION  4
 
 struct A314RTGBase {
     struct Library   libNode;
@@ -71,7 +73,8 @@ struct A314RTGBase *InitLib(struct ExecBase *sysbase __asm("a6"),
                                      struct A314RTGBase *base __asm("d0"));
 
 char device_name[]      = "a314rtg.card";
-char device_id_string[] = "a314rtg.card 1.1 (24.07.2026)\r\n";
+char device_id_string[] = "a314rtg.card 0.4 alpha (06.12.2026)\r\n";
+const char a314rtg_ver[] = "$VER: a314rtg.card 0.4 alpha (06.12.2026)";
 
 static const APTR device_vectors[] = {
     (APTR)OpenLib,
@@ -104,7 +107,7 @@ asm(
                                             * 0x01 was RTF_COLDSTART -> InitResident
                                             * called rt_Init as code (the auto-init
                                             * DATA table) -> #80000004. */
-"   dc.b 1                           \n"   /* rt_Version               */
+"   dc.b 0                           \n"   /* rt_Version (= VERSION)   */
 "   dc.b 0x09                        \n"   /* rt_Type  = NT_LIBRARY    */
 "   dc.b 0                           \n"   /* rt_Pri                   */
 "   dc.l _device_name                \n"   /* rt_Name                  */

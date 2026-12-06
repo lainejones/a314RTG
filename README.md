@@ -64,17 +64,19 @@ Pi:
 
 ## Versions
 
-The package and the card driver are numbered separately:
+A314RTG is alpha software. The latest release is **0.3 alpha** (GitHub tag
+`v0.3-alpha`, archive `A314RTG-0.3-alpha.lha`).
 
 | Component | Version | How to check |
 |-----------|---------|--------------|
-| Release package (archive name, GitHub tag) | **1.0.1** | the archive name |
-| `a314rtg.card` (Amiga card driver) | **1.1** (24.07.2026) | `Version a314rtg.card` in a Shell once the card is loaded (after the reboot) |
+| Release package (archive name, GitHub tag) | **0.3 alpha** | the archive name |
+| `a314rtg.card` (Amiga card driver) | the package's number from 0.4 alpha on | `Version a314rtg.card` in a Shell once the card is loaded (after the reboot) |
 | `pi/install.sh`, `pi/rtg.py` | no own number; ship with the package | |
 
-Release 1.0.1 changed only the Pi-side `install.sh` (it stages from a release
-package and finds `a314d.conf` in more places); the card driver is the same 1.1
-build as in release 1.0.
+0.2 alpha and 0.3 alpha were first published as 1.0 and 1.0.1 and renumbered
+on 2026-12-06; the files are the same. Their card driver still reports itself
+as 1.1. 0.3 alpha changed only the Pi-side `install.sh` (it stages from a
+release package and finds `a314d.conf` in more places).
 
 ## Repository layout
 
