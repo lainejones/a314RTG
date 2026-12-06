@@ -171,6 +171,12 @@ static ULONG ExtFuncLib(void)
  * (still inside a MemHeader) when building the board context. */
 #define CARD_MEM_SIZE  (2 * 1024 * 1024)
 
+/* Pixel clocks offered to Picasso96: CLOCK_COUNT steps of CLOCK_STEP Hz
+ * (0.5 .. 100 MHz). Nothing on this board runs at them; they only let P96
+ * give every mode a sensible line rate. */
+#define CLOCK_STEP     500000UL
+#define CLOCK_COUNT    200UL
+
 /* Pixel formats the diff mirrors to the Pi: 8-bit palette, and 16-bit 565 in
  * either byte order (the big-endian one is swapped on the wire). */
 #define A314_RGBFORMATS  (RGBFF_NONE | RGBFF_CLUT | RGBFF_R5G6B5PC | RGBFF_R5G6B5)
@@ -1164,15 +1170,21 @@ static LONG ResolvePixelClock(
     ULONG clock          __asm("d0"),
     RGBFTYPE rgbf        __asm("d7"))
 {
+    ULONG index;
     (void)bi; (void)rgbf;
-    /* No real CRTC: every clock is "available", so give back the one asked
-     * for (the Pi scans out at its own rate regardless). Answering a fixed
-     * 25 MHz made hosts that compare the answer with the request drop every
-     * mode but 640x400 and 640x480. */
-    mi->PixelClock       = clock ? clock : 25000000;
+    /* No real CRTC, so any clock will do (the Pi scans out at its own rate),
+     * but Picasso96 builds and checks modes from the clock list we offer:
+     * with a single 25 MHz clock every mode wider than 720 came out below
+     * the monitor's minimum line rate and P96Prefs switched it off. Offer a
+     * table of CLOCK_STEP steps and return the nearest one's index. */
+    index = (clock + CLOCK_STEP / 2) / CLOCK_STEP;
+    if (index < 1) index = 1;
+    if (index > CLOCK_COUNT) index = CLOCK_COUNT;
+    index--;
+    mi->PixelClock       = (index + 1) * CLOCK_STEP;
     mi->pll1.Clock       = 0;
     mi->pll2.ClockDivide = 1;
-    return 0;
+    return (LONG)index;
 }
 
 static ULONG GetPixelClock(
@@ -1181,8 +1193,9 @@ static ULONG GetPixelClock(
     ULONG index          __asm("d0"),
     RGBFTYPE rgbf        __asm("d7"))
 {
-    (void)bi; (void)mi; (void)index; (void)rgbf;
-    return 25000000;   /* nominal; the 18:40 known-good value */
+    (void)bi; (void)mi; (void)rgbf;
+    if (index >= CLOCK_COUNT) index = CLOCK_COUNT - 1;
+    return (index + 1) * CLOCK_STEP;
 }
 
 static void SetClock(struct BoardInfo *bi __asm("a0")) { (void)bi; }
@@ -1479,7 +1492,7 @@ BOOL InitCard(
             bi->MaxVerValue[i]      = 4095;
             bi->MaxHorResolution[i] = FB_WIDTH_MAX;
             bi->MaxVerResolution[i] = FB_HEIGHT_MAX;
-            bi->PixelClockCount[i]  = 1;
+            bi->PixelClockCount[i]  = CLOCK_COUNT;
         }
     }
 
